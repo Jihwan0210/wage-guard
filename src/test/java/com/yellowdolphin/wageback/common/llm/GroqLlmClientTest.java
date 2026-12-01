@@ -14,29 +14,27 @@ import org.junit.jupiter.api.Test;
 
 import com.sun.net.httpserver.HttpServer;
 
-import tools.jackson.databind.json.JsonMapper;
-
-// 가짜 Groq 서버로 요청 모양 · 응답 읽기 · 키 없을 때 넘기기를 시험한다
+// 가짜 Groq 서버로 요청 모양 · 응답 읽기 · 키 없을 때 넘기기를 시험한다 (Spring AI OpenAiChatModel 위에서)
 class GroqLlmClientTest {
 
     private final List<String> bodies = new CopyOnWriteArrayList<>();
     private final List<String> auth = new CopyOnWriteArrayList<>();
     private HttpServer server;
 
-    private GroqLlmClient client(int status) throws IOException {
+    private LlmClient client(int status) throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/openai/v1/chat/completions", ex -> {
             auth.add(ex.getRequestHeaders().getFirst("authorization"));
             bodies.add(new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            // 실제 chat completions 응답 모양 (id · created · finish_reason · usage)
             byte[] out = """
-                    {"choices":[{"message":{"role":"assistant","content":"답"}}]}""".getBytes(StandardCharsets.UTF_8);
+                    {"id":"chatcmpl-1","object":"chat.completion","created":1764633600,"model":"m","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"답"}}],"usage":{"prompt_tokens":5,"completion_tokens":1,"total_tokens":6}}""".getBytes(StandardCharsets.UTF_8);
             ex.sendResponseHeaders(status, out.length);
             ex.getResponseBody().write(out);
             ex.close();
         });
         server.start();
-        return new GroqLlmClient(" g1 ", "text-model", "vision-model", "http://127.0.0.1:" + server.getAddress().getPort(), 5,
-                JsonMapper.builder().build());
+        return LlmConfig.groq(" g1 ", "text-model", "vision-model", "http://127.0.0.1:" + server.getAddress().getPort(), 5);
     }
 
     @AfterEach
@@ -48,20 +46,20 @@ class GroqLlmClientTest {
 
     @Test
     void 글만_있으면_글_모델_사진이_있으면_사진_모델() throws IOException {
-        GroqLlmClient c = client(200);
+        LlmClient c = client(200);
         assertThat(c.ask("시스템", "질문", null)).isEqualTo("답");
         assertThat(auth.get(0)).isEqualTo("Bearer g1");
-        assertThat(bodies.get(0)).contains("\"model\":\"text-model\"").contains("{\"role\":\"system\",\"content\":\"시스템\"}")
-                .contains("{\"role\":\"user\",\"content\":\"질문\"}");
+        assertThat(bodies.get(0)).contains("\"model\":\"text-model\"").contains("{\"content\":\"시스템\",\"role\":\"system\"}")
+                .contains("{\"content\":\"질문\",\"role\":\"user\"}");
 
         assertThat(c.ask("s", "p", new LlmClient.Attachment("image/jpeg", new byte[] { 1, 2, 3 }))).isEqualTo("답");
         assertThat(bodies.get(1)).contains("\"model\":\"vision-model\"")
-                .contains("{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/jpeg;base64,AQID\"}}");
+                .contains("{\"image_url\":{\"url\":\"data:image/jpeg;base64,AQID\"},\"type\":\"image_url\"}");
     }
 
     @Test
     void PDF는_보내지_않고_오류면_LlmException() throws IOException {
-        GroqLlmClient c = client(429);
+        LlmClient c = client(429);
         assertThatThrownBy(() -> c.ask("s", "p", new LlmClient.Attachment("application/pdf", new byte[] { 1 })))
                 .isInstanceOf(LlmException.class).hasMessageContaining("PDF");
         assertThat(bodies).isEmpty();

@@ -17,9 +17,21 @@ repositories {
 	mavenCentral()
 }
 
+// Spring AI 2.0.x 는 Spring Boot 4.0.x · 4.1.x 를 지원한다 (https://docs.spring.io/spring-ai/reference/2.0/getting-started.html)
+dependencyManagement {
+	imports {
+		mavenBom 'org.springframework.ai:spring-ai-bom:2.0.3'
+	}
+}
+
 dependencies {
 	implementation 'org.springframework.boot:spring-boot-starter-validation'
 	implementation 'org.springframework.boot:spring-boot-starter-webmvc'
+	// 공급사 모델은 자동 설정 starter 가 아니라 모듈만: 키가 있는 것만 LlmConfig 가 손으로 만든다 (키 없이도 서버가 켜지게)
+	implementation 'org.springframework.ai:spring-ai-client-chat'
+	implementation 'org.springframework.ai:spring-ai-anthropic'
+	implementation 'org.springframework.ai:spring-ai-google-genai'
+	implementation 'org.springframework.ai:spring-ai-openai'
 	testImplementation 'org.springframework.boot:spring-boot-starter-validation-test'
 	testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
