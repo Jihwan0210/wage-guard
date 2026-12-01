@@ -61,10 +61,13 @@ class LawLibraryTest {
     @Test
     void 검색은_점수_순으로_최대_5개_빈_질문은_빈_목록() {
         LawSearch s = new LawSearch(LIB);
-        var hits = s.search("야근수당은 얼마나 더 받아요?", 10);
+        var r = s.search("야근수당은 얼마나 더 받아요?", 10);
+        var hits = r.hits();
+        assertThat(r.trusted()).isFalse(); // 해시는 합격선 밖 → AI 보조 맥락에 안 씀
+        assertThat(r.method()).isEqualTo("hashing");
         assertThat(hits).hasSize(5);
         assertThat(hits.get(0).score()).isGreaterThanOrEqualTo(hits.get(4).score());
         assertThat(hits.stream().map(h -> h.article().id())).contains("근로기준법 제56조 제1항");
-        assertThat(s.search(" ", 3)).isEmpty();
+        assertThat(s.search(" ", 3).hits()).isEmpty();
     }
 }
