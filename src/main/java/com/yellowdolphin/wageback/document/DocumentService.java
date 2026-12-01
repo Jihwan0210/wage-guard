@@ -11,16 +11,17 @@ import java.util.concurrent.Future;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import org.springframework.ai.converter.BeanOutputConverter;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
 import com.yellowdolphin.wageback.common.ApiException;
-import com.yellowdolphin.wageback.common.Words;
 import com.yellowdolphin.wageback.common.llm.LlmClient;
 import com.yellowdolphin.wageback.common.llm.LlmException;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 
 // 서류 사진 · PDF 를 LLM 에 보내 API.md 추출 키만 받는다. 사진 · 읽은 값은 저장 · 로그하지 않고 응답으로만 돌려준다
 // 진정서 · 내용증명을 미리 채우려고 이름 · 연락처 · 주소 · 대표자도 읽는다 (정식 기능, 대표 결정 2026-11-21)
@@ -43,8 +44,18 @@ public class DocumentService {
             - confidence 는 0~1, 글자가 흐리거나 추측이면 낮게
             - 주민등록번호 · 외국인등록번호 등 식별번호는 절대 옮겨 적지 말고, 본 개수만 maskedCount 에 적는다
             - 진정서를 미리 채우려고 근로자 이름 · 연락처 · 주소(workerName · workerPhone · workerAddress), 대표자 이름(ownerName), 사업장 주소 · 전화(workplaceAddress · workplacePhone), 하는 일(jobTitle)을 글자 그대로 읽는다
-            답은 JSON 한 개만: {"fields":[{"key":"baseWage","value":2156880,"confidence":0.9}],"unreadable":["overtimeHours"],"maskedCount":0}
+            예: {"fields":[{"key":"baseWage","value":2156880,"confidence":0.9}],"unreadable":["overtimeHours"],"maskedCount":0}
             """.formatted(String.join(", ", KEYS));
+
+    // 구조화된 출력: 답의 모양을 record 로 정하고, Spring AI 가 그 JSON 스키마(형식 지시)를 만들고 답을 record 로 바꾼다.
+    // 공급사마다 강제 스키마 기능이 달라(Groq · Ollama) 형식 지시 + 변환 방식을 쓰고, 변환 뒤 값 검사는 아래 코드가 한다
+    record Answer(List<AnswerField> fields, List<String> unreadable, Integer maskedCount) {
+    }
+
+    record AnswerField(String key, Object value, Double confidence) {
+    }
+
+    private static final BeanOutputConverter<Answer> CONVERTER = new BeanOutputConverter<>(Answer.class, JsonMapper.builder().build());
 
     private final LlmClient llm;
     private final ObjectMapper mapper;
@@ -57,7 +68,7 @@ public class DocumentService {
     public Result extract(String docType, String mediaType, byte[] data) {
         String answer;
         try {
-            answer = llm.ask(SYSTEM, "서류 종류: " + ("CONTRACT".equals(docType) ? "근로계약서" : "급여명세서"),
+            answer = llm.ask(SYSTEM + CONVERTER.getFormat(), "서류 종류: " + ("CONTRACT".equals(docType) ? "근로계약서" : "급여명세서"),
                     new LlmClient.Attachment(mediaType, data));
         } catch (LlmException e) {
             throw failed();
@@ -68,31 +79,30 @@ public class DocumentService {
         while (m.find()) {
             masked++;
         }
-        JsonNode root = Words.json(mapper, m.replaceAll("******-*******"));
-        if (root == null) {
+        Answer root = convert(m.replaceAll("******-*******"));
+        if (root == null || root.fields() == null) {
             throw failed();
         }
 
         List<Field> fields = new ArrayList<>();
         Set<String> found = new LinkedHashSet<>();
-        for (JsonNode f : root.path("fields")) {
-            String key = f.path("key").asString("");
-            JsonNode value = f.path("value");
-            if (KEYS.contains(key) && !value.isNull() && !value.isMissingNode() && found.add(key)) {
-                double confidence = Math.max(0, Math.min(1, f.path("confidence").asDouble(0.5)));
-                fields.add(new Field(key, value, confidence));
+        for (AnswerField f : root.fields()) {
+            String key = f == null || f.key() == null ? "" : f.key();
+            if (KEYS.contains(key) && f.value() != null && found.add(key)) {
+                double confidence = Math.max(0, Math.min(1, f.confidence() == null ? 0.5 : f.confidence()));
+                fields.add(new Field(key, mapper.valueToTree(f.value()), confidence));
             }
         }
         Set<String> unreadable = new LinkedHashSet<>();
-        for (JsonNode u : root.path("unreadable")) {
-            if (KEYS.contains(u.asString("")) && !found.contains(u.asString(""))) {
-                unreadable.add(u.asString(""));
+        for (String u : root.unreadable() == null ? List.<String>of() : root.unreadable()) {
+            if (KEYS.contains(u) && !found.contains(u)) {
+                unreadable.add(u);
             }
         }
         if (fields.isEmpty()) {
             throw failed();
         }
-        int reported = Math.max(0, Math.min(20, root.path("maskedCount").asInt(0)));
+        int reported = Math.max(0, Math.min(20, root.maskedCount() == null ? 0 : root.maskedCount()));
         return new Result(docType, fields, List.copyOf(unreadable), reported + masked);
     }
 
@@ -137,6 +147,19 @@ public class DocumentService {
         fields.forEach(f -> unreadable.remove(f.key()));
         int masked = results.stream().mapToInt(PageResult::maskedCount).sum();
         return new BatchResult(results, fields, List.copyOf(unreadable), conflicts, masked);
+    }
+
+    // 답에서 첫 { 부터 끝 } 까지를 Answer 로 바꾼다 (앞뒤 말 · 코드 울타리 무시). 모양이 다르면 null
+    private static Answer convert(String text) {
+        int start = text.indexOf('{'), end = text.lastIndexOf('}');
+        if (start < 0 || end < start) {
+            return null;
+        }
+        try {
+            return CONVERTER.convert(text.substring(start, end + 1));
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     // 2156880 과 2156880.0 은 같은 값

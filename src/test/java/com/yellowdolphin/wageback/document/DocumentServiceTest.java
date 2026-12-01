@@ -116,4 +116,33 @@ class DocumentServiceTest {
         assertEquals("OCR_FAILED", ex.getCode());
         assertTrue(ex.getStatus().value() == 422);
     }
+
+    // 구조화된 출력: 답 모양(JSON 스키마)을 Spring AI BeanOutputConverter 가 만들어 시스템 문장에 붙이고, 답도 그것으로 변환한다
+    @Test
+    void 시스템_문장에_답의_JSON_스키마가_붙는다() {
+        String[] system = new String[1];
+        new DocumentService((s, p, f) -> {
+            system[0] = s;
+            return "{\"fields\":[{\"key\":\"baseWage\",\"value\":2156880,\"confidence\":0.9}],\"unreadable\":[],\"maskedCount\":0}";
+        }, new JsonMapper()).extract("PAYSLIP", "image/png", new byte[] { 1 });
+        assertTrue(system[0].contains("\"$schema\""), system[0]);
+        assertTrue(system[0].contains("\"fields\"") && system[0].contains("\"maskedCount\"") && system[0].contains("\"confidence\""));
+    }
+
+    @Test
+    void 코드_울타리나_앞뒤_말이_있어도_읽고_값_모양은_그대로() {
+        var r = service("네, 읽었어요.\n```json\n{\"fields\":[{\"key\":\"allowances\",\"value\":[{\"name\":\"식대\",\"amount\":200000}],\"confidence\":0.8},"
+                + "{\"key\":\"weeklyContractHours\",\"value\":40.5,\"confidence\":0.7},{\"key\":\"wageType\",\"value\":\"MONTHLY\",\"confidence\":1}],"
+                + "\"unreadable\":[],\"maskedCount\":0}\n```").extract("CONTRACT", "image/png", new byte[] { 1 });
+        assertEquals("[{\"name\":\"식대\",\"amount\":200000}]", r.fields().get(0).value().toString());
+        assertEquals(40.5, r.fields().get(1).value().asDouble());
+        assertEquals("MONTHLY", r.fields().get(2).value().asString());
+    }
+
+    @Test
+    void 스키마와_다른_모양이면_422() {
+        var ex = assertThrows(ApiException.class,
+                () -> service("{\"fields\":{\"key\":\"baseWage\"},\"maskedCount\":\"많음\"}").extract("CONTRACT", "image/png", new byte[] { 1 }));
+        assertEquals(422, ex.getStatus().value());
+    }
 }
