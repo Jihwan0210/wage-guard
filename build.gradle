@@ -34,6 +34,8 @@ dependencies {
 	implementation 'org.springframework.ai:spring-ai-openai'
 	// 법령 조각 벡터 저장소: SimpleVectorStore (메모리, 새 DB 서버 없음)
 	implementation 'org.springframework.ai:spring-ai-vector-store'
+	// MCP 서버(기본 꺼짐): 계산 엔진 · 조문 검색을 MCP 도구로
+	implementation 'org.springframework.ai:spring-ai-starter-mcp-server-webmvc'
 	testImplementation 'org.springframework.boot:spring-boot-starter-validation-test'
 	testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
