@@ -843,8 +843,16 @@ final class RuleEngine {
         return new Item(code, LABELS.get(code), month, "NO_DATA", false, null, formula, basisOf(code));
     }
 
-    private static List<Basis> basisOf(String code) {
+    // 항목 코드 → 법 조문 고정표 (해설의 근거 조문 · 평가 기준값이 쓴다)
+    static List<Basis> basisOf(String code) {
         return BASIS.containsKey(code) ? BASIS.get(code) : BASIS_V2.get(code);
+    }
+
+    // 고정표가 있는 항목 코드 전부
+    static java.util.Set<String> basisCodes() {
+        java.util.Set<String> all = new java.util.TreeSet<>(BASIS.keySet());
+        all.addAll(BASIS_V2.keySet());
+        return all;
     }
 
     // 주휴시간: 주 15시간 미만 0, 그 외 주 40시간 기준 8시간 비례
