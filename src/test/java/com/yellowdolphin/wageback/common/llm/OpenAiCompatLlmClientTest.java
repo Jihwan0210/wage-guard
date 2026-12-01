@@ -149,4 +149,21 @@ class OpenAiCompatLlmClientTest {
         // 답에 원문에 없던 300 이 생겼으므로 사용자가 쓴 글 그대로
         assertThat(d.draftKo().sections().get(4).body()).endsWith("\n" + facts).doesNotContain("300");
     }
+
+    static class Tools {
+        @org.springframework.ai.tool.annotation.Tool(name = "getArticle", description = "조문 원문")
+        public String getArticle(String id) {
+            return id;
+        }
+    }
+
+    @Test
+    void 로컬_모델에는_도구를_보내지_않고_키_있는_제공처에는_보낸다() throws IOException {
+        LlmClient local = client("", true, 200, "답", "답");
+        assertThat(local.ask("s", "p", null, List.of(new Tools()))).isEqualTo("답");
+        assertThat(bodies.get(0)).doesNotContain("\"tools\"");
+        LlmClient remote = LlmConfig.openAiCompat("test", "k1", "text-model", "vision-model", url(200), 5, false);
+        assertThat(remote.ask("s", "p", null, List.of(new Tools()))).isEqualTo("답");
+        assertThat(bodies.get(bodies.size() - 1)).contains("\"tools\"").contains("getArticle");
+    }
 }

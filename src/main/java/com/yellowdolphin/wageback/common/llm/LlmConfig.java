@@ -133,7 +133,7 @@ public class LlmConfig {
             return noKey();
         }
         return new SpringAiLlmClient(name, openAi(key, textModel, baseUrl, timeoutSeconds, local), openAi(key, visionModel, baseUrl, timeoutSeconds, local),
-                false);
+                false, !local);
     }
 
     private static ChatModel openAi(String key, String model, String baseUrl, int timeoutSeconds, boolean local) {

@@ -19,12 +19,20 @@ public class SpringAiLlmClient implements LlmClient {
     private final String name;
     private final ChatModel textModel, visionModel;
     private final boolean readsPdf;
+    private final boolean usesTools;
 
     public SpringAiLlmClient(String name, ChatModel textModel, ChatModel visionModel, boolean readsPdf) {
+        this(name, textModel, visionModel, readsPdf, true);
+    }
+
+    // usesTools=false: 도구를 넘겨도 쓰지 않는다. 이 PC 의 작은 모델(Ollama qwen3.5:4b)은 도구를 주면 조문을 여러 번 읽고 조문 속 숫자를 옮겨 써
+    // 숫자 검사에 걸려 고정 문장으로 끝나거나 시간을 넘겼다 (12-02 잼: 도구 없이 58초 · AI 문장, 도구 주면 102~166초 · 고정 문장 또는 503)
+    public SpringAiLlmClient(String name, ChatModel textModel, ChatModel visionModel, boolean readsPdf, boolean usesTools) {
         this.name = name;
         this.textModel = textModel;
         this.visionModel = visionModel;
         this.readsPdf = readsPdf;
+        this.usesTools = usesTools;
     }
 
     @Override
@@ -50,7 +58,7 @@ public class SpringAiLlmClient implements LlmClient {
                     u.media(MimeType.valueOf(file.mediaType()), new ByteArrayResource(file.data()));
                 }
             });
-            if (!tools.isEmpty()) {
+            if (usesTools && !tools.isEmpty()) {
                 spec = spec.tools(tools.toArray());
             }
             // 답 조각(Generation)을 모두 잇는다. Gemini 는 조각마다 Generation 을 만들고 생각 조각에 isThought 를 붙인다 → 뺀다

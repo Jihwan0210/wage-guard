@@ -136,6 +136,8 @@ public class ExplanationService {
             try {
                 answer = llm.ask(system, i == 0 ? text : text + "\n직전 답에 자리표시자 밖 숫자가 있었다. 숫자를 쓰지 마라.", null, List.of(tools));
             } catch (LlmException e) {
+                LoggerFactory.getLogger(ExplanationService.class).warn("해설 LLM 실패: {} (원인 {})", e.getMessage(),
+                        e.getCause() == null ? "-" : e.getCause().getClass().getSimpleName() + ": " + e.getCause().getMessage());
                 throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "AI_UNAVAILABLE", null, "지금은 해설을 만들 수 없어요. 계산 결과는 그대로 볼 수 있어요.");
             }
             Explanation filled = fill(Words.json(mapper, answer), slots, values, sources, lang);
