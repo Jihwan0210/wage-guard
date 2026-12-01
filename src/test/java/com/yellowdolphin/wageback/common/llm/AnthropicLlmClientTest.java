@@ -82,4 +82,18 @@ class AnthropicLlmClientTest {
         LlmClient c = client(200, 3000, 1);
         assertThatThrownBy(() -> c.ask("s", "p", null)).isInstanceOf(LlmException.class);
     }
+
+    static class Tools {
+        @org.springframework.ai.tool.annotation.Tool(name = "getArticle", description = "조문 원문")
+        public String getArticle(String id) {
+            return id;
+        }
+    }
+
+    @Test
+    void 도구를_넘기면_요청에_도구_정의가_들어간다() throws IOException {
+        LlmClient c = client(200, 0, 5);
+        assertThat(c.ask("s", "p", null, List.of(new Tools()))).isEqualTo("답");
+        assertThat(bodies.get(0)).contains("\"tools\"").contains("\"name\":\"getArticle\"").contains("input_schema");
+    }
 }

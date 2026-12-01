@@ -8,6 +8,8 @@ import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
@@ -15,13 +17,16 @@ import com.yellowdolphin.wageback.common.ApiException;
 import com.yellowdolphin.wageback.common.Words;
 import com.yellowdolphin.wageback.common.llm.LlmClient;
 import com.yellowdolphin.wageback.common.llm.LlmException;
+import com.yellowdolphin.wageback.law.LawLibrary;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
-// 산정 결과 해설. LLM 은 자리표시자로 문장만 쓰고 숫자는 서버가 채운다
+// 산정 결과 해설. LLM 은 자리표시자로 문장만 쓰고 숫자는 서버가 채운다.
+// 항목마다 「근거 조문」(sources)은 계산 엔진 고정표의 조문을 법령 원문에서 서버가 찾아 붙인다 (AI 가 고르거나 쓰지 않는다).
+// AI 는 ExplanationTools(읽기 전용)로 그 조문 원문을 읽고 그 안에서만 설명한다
 @Service
 public class ExplanationService {
 
@@ -44,6 +49,7 @@ public class ExplanationService {
             - 한국어면 해요체로 쓰고, 달이 있으면 달을 먼저 쓴다. 예: "{{X.month}}에 못 받은 월급은 {{X.amount}}이에요."
             - label 의 어려운 한자어(미지급, 가산 등)는 쉬운 말(못 받은, 더 얹어 주는)로 풀어 쓴다
             - 법률 판단이나 주어지지 않은 사실을 지어내지 않는다
+            - basisIds 는 그 항목의 근거 조문이다. 필요하면 getArticle 도구로 원문을 읽고, 그 조문에 있는 내용으로만 설명한다. 조문 번호와 조문 속 숫자는 옮겨 쓰지 않는다
             - summary 는 summaryPlaceholder 를 넣은 한 문장
             답은 JSON 한 개만: {"items":[{"key":"OVERTIME","text":"..."}],"summary":"..."}
             """;
@@ -61,10 +67,17 @@ public class ExplanationService {
 
     private final LlmClient llm;
     private final ObjectMapper mapper;
+    private final LawLibrary library;
 
     public ExplanationService(LlmClient llm, ObjectMapper mapper) {
+        this(llm, mapper, new LawLibrary());
+    }
+
+    @Autowired
+    public ExplanationService(LlmClient llm, ObjectMapper mapper, LawLibrary library) {
         this.llm = llm;
         this.mapper = mapper;
+        this.library = library;
     }
 
     public Explanation explain(String resultJson, String lang) {
@@ -74,6 +87,8 @@ public class ExplanationService {
         Map<String, JsonNode> slots = new LinkedHashMap<>();
         Map<String, Integer> seen = new HashMap<>();
         Map<String, String> values = new HashMap<>();
+        Map<String, List<Explanation.Source>> sources = new HashMap<>();
+        Map<String, List<String>> basisIds = new LinkedHashMap<>();
         ArrayNode promptItems = mapper.createArrayNode();
         for (JsonNode item : result.path("items")) {
             String code = item.path("code").asString();
@@ -82,6 +97,10 @@ public class ExplanationService {
             slots.put(key, item);
             ObjectNode p = promptItems.addObject().put("key", key).put("code", code).put("label", Words.label(code, "ko", item.path("label").asString()))
                     .put("status", status(item)).put("estimated", item.path("estimated").asBoolean(false));
+            List<Explanation.Source> src = sources(item);
+            sources.put(key, src);
+            basisIds.put(key, src.stream().map(Explanation.Source::id).toList());
+            src.forEach(x -> p.withArray("basisIds").add(x.id()));
             ArrayNode ph = p.putArray("placeholders");
             if (item.path("amount").isNumber()) {
                 values.put("{{" + key + ".amount}}", Words.won(item.path("amount").asLong(), lang));
@@ -100,23 +119,47 @@ public class ExplanationService {
         String system = SYSTEM.formatted(LANG_NAMES.get(lang));
         String text = mapper.writeValueAsString(prompt);
 
+        ExplanationTools tools = new ExplanationTools(library, basisIds);
+        try {
+            return explainWith(system, text, tools, slots, values, sources, lang);
+        } finally {
+            if (!tools.calls().isEmpty()) {
+                LoggerFactory.getLogger(ExplanationService.class).info("해설 도구 호출 {}회: {}", tools.calls().size(), tools.calls());
+            }
+        }
+    }
+
+    private Explanation explainWith(String system, String text, ExplanationTools tools, Map<String, JsonNode> slots, Map<String, String> values,
+            Map<String, List<Explanation.Source>> sources, String lang) {
         for (int i = 0; i < MAX_TRIES; i++) {
             String answer;
             try {
-                answer = llm.ask(system, i == 0 ? text : text + "\n직전 답에 자리표시자 밖 숫자가 있었다. 숫자를 쓰지 마라.", null);
+                answer = llm.ask(system, i == 0 ? text : text + "\n직전 답에 자리표시자 밖 숫자가 있었다. 숫자를 쓰지 마라.", null, List.of(tools));
             } catch (LlmException e) {
                 throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "AI_UNAVAILABLE", null, "지금은 해설을 만들 수 없어요. 계산 결과는 그대로 볼 수 있어요.");
             }
-            Explanation filled = fill(Words.json(mapper, answer), slots, values, lang);
+            Explanation filled = fill(Words.json(mapper, answer), slots, values, sources, lang);
             if (filled != null) {
                 return filled;
             }
         }
-        return fixed(slots, values, lang);
+        return fixed(slots, values, sources, lang);
+    }
+
+    // 계산 결과 항목의 legalBasis(고정표) → 법령 원문 조각. 원문에서 못 찾은 인용은 뺀다
+    private List<Explanation.Source> sources(JsonNode item) {
+        List<Explanation.Source> out = new ArrayList<>();
+        for (JsonNode b : item.path("legalBasis")) {
+            String law = b.path("law").asString(""), article = b.path("article").asString(""), url = b.path("url").asString("");
+            library.cite(law, article).ifPresent(a -> out.add(new Explanation.Source(a.id(), law + " " + article, a.title(), a.firstSentence(),
+                    url.startsWith("https://") ? url : a.source())));
+        }
+        return out;
     }
 
     // LLM 답 검사 후 숫자 채우기. 자리표시자 밖 숫자 · 모르는 자리표시자 · 빠진 항목이 있으면 null
-    private Explanation fill(JsonNode answer, Map<String, JsonNode> slots, Map<String, String> values, String lang) {
+    private Explanation fill(JsonNode answer, Map<String, JsonNode> slots, Map<String, String> values, Map<String, List<Explanation.Source>> sources,
+            String lang) {
         if (answer == null) {
             return null;
         }
@@ -130,7 +173,7 @@ public class ExplanationService {
             if (t == null || "ko".equals(lang) && HAN.matcher(t).find()) {
                 return null;
             }
-            items.add(new Explanation.Item(slot.getValue().path("code").asString(), t));
+            items.add(new Explanation.Item(slot.getValue().path("code").asString(), t, sources.get(slot.getKey())));
         }
         String summary = replace(answer.path("summary").asString(""), values);
         return summary == null || "ko".equals(lang) && HAN.matcher(summary).find() ? null : new Explanation(lang, items, summary, false);
@@ -207,7 +250,7 @@ public class ExplanationService {
     }
 
     // 재생성까지 실패하면 항목별 고정 문구
-    private static Explanation fixed(Map<String, JsonNode> slots, Map<String, String> values, String lang) {
+    private static Explanation fixed(Map<String, JsonNode> slots, Map<String, String> values, Map<String, List<Explanation.Source>> sources, String lang) {
         int li = Words.langIndex(lang);
         List<Explanation.Item> items = new ArrayList<>();
         for (var slot : slots.entrySet()) {
@@ -224,7 +267,7 @@ public class ExplanationService {
                 default -> FIXED[0][li].formatted(name, values.get("{{" + slot.getKey() + ".amount}}"))
                         + (item.path("estimated").asBoolean(false) ? ESTIMATED[li] : "");
             };
-            items.add(new Explanation.Item(code, text));
+            items.add(new Explanation.Item(code, text, sources.get(slot.getKey())));
         }
         return new Explanation(lang, items, FIXED[3][li].formatted(values.get("{{TOTAL.unpaid}}")), true);
     }
@@ -239,7 +282,11 @@ public class ExplanationService {
 
     public record Explanation(String lang, List<Item> items, String summary, boolean fallback) {
 
-        public record Item(String code, String text) {
+        public record Item(String code, String text, List<Source> sources) {
+        }
+
+        // 근거 조문 한 줄: 서버가 법령 원문에서 만든다. line = 그 항(또는 조)의 첫 문장
+        public record Source(String id, String cite, String title, String line, String url) {
         }
     }
 }

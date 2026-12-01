@@ -637,6 +637,10 @@ dialog small, .words small { font-weight: 400; color: var(--muted); font-size: v
 .bar-v { fill: var(--fg); font-size: 15px; font-weight: 700; font-family: var(--font); }
 .bar-l { fill: var(--muted); font-size: 14px; font-weight: 600; font-family: var(--font); }
 .chart g:hover .bar-m { fill: var(--fg); }
+.src-law { margin: 0 0 var(--s3); padding-left: var(--s3); border-left: 3px solid var(--line); font-size: var(--fs-sm); color: var(--muted); }
+.src-law b { display: block; color: var(--fg); font-weight: 700; margin-bottom: 2px; }
+.src-law p { margin: 0; overflow-wrap: anywhere; word-break: keep-all; }
+.src-law .src-cite { font-weight: 600; }
 .why { margin: 0 0 var(--s3); padding: var(--s3) var(--s3) var(--s3) 1.6em; border-radius: var(--r-sm); background: var(--surface); display: flex; flex-direction: column; gap: var(--s2); font-size: var(--fs-sm); }
 .why li { display: flex; flex-direction: column; gap: 2px; }
 .why b { font-weight: 700; }

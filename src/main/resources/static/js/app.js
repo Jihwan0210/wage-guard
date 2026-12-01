@@ -47,7 +47,7 @@
       f: blankFields(), src: {}, from: {}, conf: {}, low: {}, ok: {}, unread: {}, fieldErr: {},
       p: { name: '', phone: '', addr: '', owner: '', waddr: '', wphone: '', job: '', facts: '' }, pErr: {}, psrc: {},
       formTried: false, factsText: null, editing: false, tr: true,
-      calc: null, explain: null, explainState: '', draft: null, lt: null, ltIn: { account: '', days: '7' },
+      calc: null, explain: null, explainSrc: null, explainState: '', draft: null, lt: null, ltIn: { account: '', days: '7' },
       calM: '', calSel: '', ready: {}, office: { sido: '', sgg: '' }, dj: {},
       ct: { type: '', wage: '', daily: '', weekly: '', size: '', written: {}, res: null, read: false, busy: false }, dl: { end: '', fired: '', unpaid: '' }
     };
@@ -399,7 +399,7 @@
   // POST /calculations 응답 → 화면에서 쓰는 값
   function viewResult() {
     var c = S.calc;
-    var explain = S.explain || {}, nth = {};
+    var explain = S.explain || {}, explainSrc = S.explainSrc || {}, nth = {};
     var pending = S.explainState === 'loading' ? t('explain.loading') : S.explainState === 'fail' ? t('explain.fail') : S.explainState === '503' ? t('err.503') : '';
     var names = S.lang === 'ko' ? {} : L[S.lang] || {};
     return {
@@ -440,6 +440,7 @@
           missing: it.status === 'NO_DATA' && !zero,
           estimated: !!it.estimated,
           explain: explain[it.code + '#' + nth[it.code]] || explain[it.code] || pending, // explain[it.code]: 예전 형식으로 저장된 해설
+          src: explainSrc[it.code + '#' + nth[it.code]] || [], // 근거 조문 원문 한 줄 (서버가 법령 원문에서 만든 것)
           article: [b.law, b.article].filter(Boolean).join(' '),
           gist: b.summary || '',
           formula: it.formula || ''
@@ -468,12 +469,18 @@
   // 해설은 실패해도 금액은 그대로 보이고 설명 칸만 안내 문구
   function loadExplanation() {
     S.explain = null;
+    S.explainSrc = null;
     S.explainState = 'loading';
     api(calcUrl('/explanation'), { lang: S.lang }).then(function (res) {
-      var m = {};
+      var m = {}, src = {};
       var seen = {};
-      (res.items || []).forEach(function (i) { seen[i.code] = (seen[i.code] || 0) + 1; m[i.code + '#' + seen[i.code]] = i.text; });
+      (res.items || []).forEach(function (i) {
+        seen[i.code] = (seen[i.code] || 0) + 1;
+        m[i.code + '#' + seen[i.code]] = i.text;
+        src[i.code + '#' + seen[i.code]] = (i.sources || []).slice(0, 2);
+      });
       S.explain = m;
+      S.explainSrc = src;
       S.explainState = 'done';
     }, function (e) {
       if (expired(e)) return;
@@ -1307,13 +1314,20 @@
       '<details class="more"><summary>' + t('result.base') + '</summary><dl class="kv"><dt>' + term('ordinaryWage', t('result.hourly')) + '</dt><dd>' + R.hourly + '</dd><dt>' + term('averageWage', t('result.daily')) + '</dt><dd>' + R.daily + '</dd>' + weeks + '<dt>' + t('result.notApplied') + '</dt><dd lang="ko">' + esc(R.notApplied.join(' ') || t('result.none')) + '</dd></dl></details></div>' +
       '</div></div><div class="m-more">' + more + '</div></div>';
   }
+  // 근거 조문: 쉬운 설명이 기댄 법 조문 원문의 첫 문장 (최대 2개). 글은 서버가 법령 원문에서 그대로 가져온 것이라 한국어로 둔다
+  function srcLines(it) {
+    if (S.explainState !== 'done' || !it.src.length) return '';
+    return '<div class="src-law" lang="ko"><b>' + t('explain.src') + '</b>' + it.src.map(function (s) {
+      return '<p><span class="src-cite">' + esc(s.cite) + '</span> ' + esc(s.line) + '</p>';
+    }).join('') + '</div>';
+  }
   // 항목 상세 시트: 금액(서버 값 그대로) · 쉬운 설명(자동 생성 고지 한 번) · 단계 풀이 · 쉬운 말
   function itemSheet(i) {
     var R = viewResult(), it = R.items[i];
     if (!it) return;
     var word = ITEM_WORD[it.code];
     var exp = S.explainState === 'loading' ? skel(t('explain.loading'), ['', '', 'short'])
-      : '<p>' + esc(it.explain) + '</p>' + (S.explainState === 'done' ? '<p class="hint">' + icon('info') + ' ' + t('explain.note') + '</p>' : '');
+      : '<p>' + esc(it.explain) + '</p>' + srcLines(it) + (S.explainState === 'done' ? '<p class="hint">' + icon('info') + ' ' + t('explain.note') + '</p>' : '');
     openSheet(esc(it.label),
       (it.amount != null ? '<p class="sheet-amt">' + money(it.amount) + '<small>' + esc(readable(it.amount)) + '</small></p>' : '<p class="item-status">' + esc(it.status) + '</p>') +
       exp + '<h3 class="label">' + t('result.why') + '</h3>' + steps(it, R) +
