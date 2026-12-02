@@ -7,6 +7,8 @@ import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.prompt.ChatOptions;
+import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.google.genai.GoogleGenAiChatModel;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.util.MimeType;
@@ -15,6 +17,12 @@ import org.springframework.util.MimeType;
 // visionModel: 사진이 있을 때 쓸 모델(글 모델과 같으면 같은 것). readsPdf: PDF 를 보낼 수 있는지
 // 실패는 모두 LlmException 으로 바꾼다. 공급사 HTTP 상태(429 등)는 status 에 남겨 Gemini 키 바꾸기가 쓴다
 public class SpringAiLlmClient implements LlmClient {
+
+    // 도구를 줄 때 한 번의 묻기에서 모델을 부르는 최대 횟수 · 시간. Spring AI 의 도구 반복(ToolCallingAdvisor)에는 상한 설정이 없고,
+    // 도구가 「한도 넘음」을 돌려줘도 모델이 계속 부르면 끝나지 않는다. 그래서 모델 호출 자체를 세어 끊는다
+    // (도구 4번 + 마지막 답 1번 = 5. 한 왕복에 도구를 여럿 부르면 왕복은 더 적다)
+    public static final int MAX_MODEL_ROUNDS = 5;
+    static final long MAX_TOOL_LOOP_NANOS = java.util.concurrent.TimeUnit.SECONDS.toNanos(60);
 
     private final String name;
     private final ChatModel textModel, visionModel;
@@ -51,6 +59,10 @@ public class SpringAiLlmClient implements LlmClient {
             throw new LlmException(name + " 는 PDF 를 읽지 못해요.");
         }
         ChatModel model = file == null ? textModel : visionModel;
+        boolean withTools = usesTools && !tools.isEmpty();
+        if (withTools) {
+            model = new Bounded(model);
+        }
         try {
             ChatClient.ChatClientRequestSpec spec = ChatClient.create(model).prompt().system(system).user(u -> {
                 u.text(prompt);
@@ -58,7 +70,7 @@ public class SpringAiLlmClient implements LlmClient {
                     u.media(MimeType.valueOf(file.mediaType()), new ByteArrayResource(file.data()));
                 }
             });
-            if (usesTools && !tools.isEmpty()) {
+            if (withTools) {
                 spec = spec.tools(tools.toArray());
             }
             // 답 조각(Generation)을 모두 잇는다. Gemini 는 조각마다 Generation 을 만들고 생각 조각에 isThought 를 붙인다 → 뺀다
@@ -90,5 +102,36 @@ public class SpringAiLlmClient implements LlmClient {
             }
         }
         return 0;
+    }
+
+    // 모델 호출을 세는 감싸개. 상한을 넘거나 시간이 지나면 다음 왕복을 보내지 않고 ToolLoopLimitException
+    static final class Bounded implements ChatModel {
+
+        private final ChatModel delegate;
+        private final long deadline = System.nanoTime() + MAX_TOOL_LOOP_NANOS;
+        private int rounds;
+
+        Bounded(ChatModel delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public synchronized ChatResponse call(Prompt prompt) {
+            if (++rounds > MAX_MODEL_ROUNDS || rounds > 1 && System.nanoTime() - deadline > 0) {
+                throw new ToolLoopLimitException(MAX_MODEL_ROUNDS);
+            }
+            return delegate.call(prompt);
+        }
+
+        @Override
+        public ChatOptions getOptions() {
+            return delegate.getOptions();
+        }
+
+        @Override
+        @SuppressWarnings("removal")
+        public ChatOptions getDefaultOptions() {
+            return delegate.getDefaultOptions();
+        }
     }
 }

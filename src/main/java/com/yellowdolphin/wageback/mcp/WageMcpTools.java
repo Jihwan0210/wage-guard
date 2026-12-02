@@ -1,7 +1,6 @@
 package com.yellowdolphin.wageback.mcp;
 
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 
 import org.springframework.ai.tool.annotation.Tool;
@@ -13,6 +12,7 @@ import com.yellowdolphin.wageback.calculation.InvalidCalculationException;
 import com.yellowdolphin.wageback.law.LawLibrary;
 import com.yellowdolphin.wageback.law.LawSearch;
 
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 // MCP 로 여는 도구 세 개. 화면이 쓰는 것과 같은 계산 엔진 · 법령 모음을 그대로 부른다 (MCP 용 계산을 따로 만들지 않는다)
@@ -40,20 +40,21 @@ public class WageMcpTools {
              "wage":{"type":"MONTHLY","baseAmount":2156880},
              "months":[{"month":"2026-09","paidAmount":0,"overtimeHours":10}]}
             size: UNDER_FIVE | FIVE_OR_MORE, wage.type: MONTHLY | HOURLY | DAILY. 재직 중이면 endDate 를 뺀다""")
-    public String calculateUnpaidWages(@ToolParam(description = "계산 요청 JSON 글") String requestJson) {
+    // 결과는 JSON 객체 그대로 돌려준다 (String 으로 돌려주면 한 번 더 JSON 글로 싸인다). 잘못된 입력은 예외 → MCP 결과에 isError=true
+    public JsonNode calculateUnpaidWages(@ToolParam(description = "계산 요청 JSON 글") String requestJson) {
         CalculationRequest request;
         try {
             request = JSON.readValue(requestJson, CalculationRequest.class);
         } catch (RuntimeException e) {
-            return "{\"error\":\"requestJson 을 읽지 못했어요. 도구 설명의 예와 같은 모양인지 확인해 주세요.\"}";
+            throw new IllegalArgumentException("requestJson 을 읽지 못했어요. 도구 설명의 예와 같은 모양인지 확인해 주세요.");
         }
         try {
-            return calculations.create(request);
+            return JSON.readTree(calculations.create(request));
         } catch (InvalidCalculationException e) {
-            return JSON.writeValueAsString(Map.of("error", e.getMessage() == null ? "입력이 맞지 않아요." : e.getMessage()));
+            throw new IllegalArgumentException((e.getMessage() == null ? "입력이 맞지 않아요." : e.getMessage()) + " 입력을 확인해 주세요.");
         } catch (RuntimeException e) {
             // 꼭 있어야 할 칸(workplace · employment · schedule · wage)이 빠진 경우 등. 내부 오류 글은 내보내지 않는다
-            return "{\"error\":\"계산하지 못했어요. workplace · employment · schedule · wage 칸이 모두 있는지 확인해 주세요.\"}";
+            throw new IllegalArgumentException("계산하지 못했어요. workplace · employment · schedule · wage 칸이 모두 있는지 확인해 주세요.");
         }
     }
 
@@ -74,7 +75,7 @@ public class WageMcpTools {
     @Tool(name = "getArticle", description = "조문 id(예: 근로기준법 제56조 제1항, 최저임금법 제6조 제1항)의 원문 · 조 제목 · 출처 주소 · 시행일을 돌려준다")
     public Map<String, Object> getArticle(@ToolParam(description = "조문 id") String id) {
         return library.get(id).<Map<String, Object>>map(a -> Map.of("id", a.id(), "law", a.law(), "title", a.title(), "text", a.text(), "source",
-                a.source(), "effective", a.effective())).orElseGet(() -> Map.of("error", "없는 조문 id 예요.", "examples",
-                        List.of("근로기준법 제56조 제1항", "근로자퇴직급여 보장법 제8조 제1항")));
+                a.source(), "effective", a.effective())).orElseThrow(() -> new IllegalArgumentException(
+                        "없는 조문 id 예요. 예: 근로기준법 제56조 제1항, 근로자퇴직급여 보장법 제8조 제1항"));
     }
 }

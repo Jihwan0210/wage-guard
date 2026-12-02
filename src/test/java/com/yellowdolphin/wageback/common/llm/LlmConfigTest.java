@@ -34,4 +34,24 @@ class LlmConfigTest {
         assertThat(names(all.withProperty("LLM_PROVIDER", "claude"))).containsExactly("Claude");
         assertThat(names(all.withProperty("LLM_PROVIDER", "ollama"))).containsExactly("Ollama");
     }
+
+    // 도구 반복 한도는 공급사 장애가 아니다: 다음 공급사로 넘기면 같은 반복을 공급사 수만큼 되풀이한다
+    @Test
+    void 도구_반복_한도는_다음_공급사로_넘기지_않는다() {
+        java.util.concurrent.atomic.AtomicInteger second = new java.util.concurrent.atomic.AtomicInteger();
+        LlmClient looping = (s, p, f) -> {
+            throw new ToolLoopLimitException(5);
+        };
+        LlmClient next = (s, p, f) -> {
+            second.incrementAndGet();
+            return "{}";
+        };
+        org.junit.jupiter.api.Assertions.assertThrows(ToolLoopLimitException.class, () -> LlmConfig.fallback(List.of(looping, next)).ask("s", "p", null));
+        assertThat(second.get()).isZero();
+        // 보통 장애는 그대로 다음 공급사로
+        LlmClient down = (s, p, f) -> {
+            throw new LlmException("LLM 응답 오류 500", 500);
+        };
+        assertThat(LlmConfig.fallback(List.of(down, next)).ask("s", "p", null)).isEqualTo("{}");
+    }
 }

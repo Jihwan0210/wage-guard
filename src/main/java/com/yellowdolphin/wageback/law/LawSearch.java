@@ -14,16 +14,14 @@ import org.springframework.ai.openai.OpenAiEmbeddingModel;
 import org.springframework.ai.openai.OpenAiEmbeddingOptions;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.SimpleVectorStore;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.Environment;
-import org.springframework.stereotype.Component;
 
 import com.yellowdolphin.wageback.law.LawLibrary.LawArticle;
 
 // 법령 조각 검색(RAG 의 R). Spring AI SimpleVectorStore (메모리, 새 DB 서버 없음) 두 벌:
 // 1) embeddinggemma: 조각 벡터는 미리 만든 파일, 질문 벡터는 이 PC 의 Ollama (LAW_EMBEDDING=ollama 일 때만). 글자 해시와 순위를 합쳐(hybrid) 쓴다
 // 2) 글자 n-gram 해시(키 · 서버 없음): 기본값이자, Ollama 가 안 될 때 대신. 합격선에 못 미쳐 AI 근거로 쓰지 않는다(trusted=false)
-@Component
+// 빈은 MCP 가 켜졌을 때만 McpConfig 가 만든다
 public class LawSearch {
 
     static final int MAX_K = 5, POOL = 20, RRF_K = 60;
@@ -36,7 +34,6 @@ public class LawSearch {
     private final SimpleVectorStore hashing;
     private final SimpleVectorStore semantic; // null 이면 해시만
 
-    @Autowired
     public LawSearch(LawLibrary library, Environment env) {
         this(library, "ollama".equalsIgnoreCase(env.getProperty("LAW_EMBEDDING", "").strip()) ? ollama(env) : null);
     }
@@ -84,6 +81,11 @@ public class LawSearch {
 
     // 점수 높은 순 k 개(최대 5). 빈 질문은 빈 목록
     public Result search(String question, int k) {
+        return search(question, k, true);
+    }
+
+    // glossary=false: 쉬운 말 사전(Glossary) 없이. 평가가 사전 효과를 따로 재는 데만 쓴다 (사전 낱말이 평가 질문과 겹친다는 검토 지적)
+    Result search(String question, int k, boolean glossary) {
         if (question == null || question.isBlank()) {
             return new Result(List.of(), false, "none");
         }
@@ -92,13 +94,13 @@ public class LawSearch {
         if (semantic != null) {
             try {
                 return new Result(fuse(semantic.similaritySearch(SearchRequest.builder().query(q).topK(POOL).similarityThresholdAll().build()),
-                        hashing.similaritySearch(SearchRequest.builder().query(Glossary.expand(q)).topK(POOL).similarityThresholdAll().build()), top),
+                        hashing.similaritySearch(SearchRequest.builder().query(glossary ? Glossary.expand(q) : q).topK(POOL).similarityThresholdAll().build()), top),
                         HYBRID_MEETS_BAR, "hybrid");
             } catch (RuntimeException e) {
                 LOG.warn("embeddinggemma 질문 임베딩 실패 → 글자 해시로 대신: {}", e.getClass().getSimpleName());
             }
         }
-        return new Result(hits(hashing.similaritySearch(SearchRequest.builder().query(Glossary.expand(q)).topK(top).similarityThresholdAll().build())),
+        return new Result(hits(hashing.similaritySearch(SearchRequest.builder().query(glossary ? Glossary.expand(q) : q).topK(top).similarityThresholdAll().build())),
                 false, "hashing");
     }
 

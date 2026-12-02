@@ -163,6 +163,8 @@ public class LlmConfig {
                 for (LlmClient c : chain) {
                     try {
                         return c.ask(system, prompt, file, tools);
+                    } catch (ToolLoopLimitException e) {
+                        throw e; // 공급사 장애가 아님: 다음 공급사도 같은 반복을 되풀이할 뿐이다
                     } catch (LlmException e) {
                         last = e;
                     }

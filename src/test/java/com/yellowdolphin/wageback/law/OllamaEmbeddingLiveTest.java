@@ -26,6 +26,9 @@ class OllamaEmbeddingLiveTest {
             up = false;
         }
         assumeTrue(up, "Ollama 가 꺼져 있어 건너뜀");
+        // 모델을 처음 올리는 데 5초(서버의 질문 임베딩 시간 제한)를 넘길 수 있다. 그때는 서버가 설계대로 해시로 대신하므로
+        // 시험은 모델을 한 번 데운 뒤 잰다 (데우기는 시간 제한을 넉넉히)
+        LawSearch.ollama(new MockEnvironment().withProperty("LAW_EMBEDDING_TIMEOUT_SECONDS", "120")).apply("데우기");
         LawRetrievalEvalTest.setUpQuietly();
     }
 

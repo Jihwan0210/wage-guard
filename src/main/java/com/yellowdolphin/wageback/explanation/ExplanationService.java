@@ -17,6 +17,7 @@ import com.yellowdolphin.wageback.common.ApiException;
 import com.yellowdolphin.wageback.common.Words;
 import com.yellowdolphin.wageback.common.llm.LlmClient;
 import com.yellowdolphin.wageback.common.llm.LlmException;
+import com.yellowdolphin.wageback.common.llm.ToolLoopLimitException;
 import com.yellowdolphin.wageback.law.LawLibrary;
 
 import tools.jackson.databind.JsonNode;
@@ -33,7 +34,18 @@ public class ExplanationService {
     static final int MAX_TRIES = 3; // 처음 1회 + 재생성 2회
 
     private static final Pattern PLACEHOLDER = Pattern.compile("\\{\\{[A-Z0-9_]+\\.[a-z]+\\}\\}");
-    private static final Pattern DIGIT = Pattern.compile("\\d");
+    // 0-9 뿐 아니라 전각 · 다른 문자의 숫자도 (UNICODE_CHARACTER_CLASS)
+    private static final Pattern DIGIT = Pattern.compile("\\d", Pattern.UNICODE_CHARACTER_CLASS);
+    // 글자로 쓴 비율 · 배수 · 기간. 조문 원문(「100분의 50」 「3개월」)을 도구로 읽은 AI 가 숫자 대신 글자로 옮겨 쓰는 것을 막는다.
+    // 「이 시간」(지시어) · 「일한 시간」(말끝) 같은 보통 말은 걸리지 않게: 한자어 수는 이 · 일 하나만이면 보지 않고, 앞에 한글이 붙으면 보지 않는다.
+    // 「한 달」 「한 주」는 수라기보다 보통 말로 많이 써서 넣지 않았다 (두 달 · 석 달부터)
+    private static final Pattern NUMBER_WORD = Pattern.compile(String.join("|",
+            "[백천십]분의", "퍼센트", "프로(?![가-힣])", "%", "배\\s?반", "반\\s?배",
+            "(?<![가-힣])(?:[삼사오육칠팔구십백천만][일이삼사오육칠팔구십백천만]*|[일이][십백천만][일이삼사오육칠팔구십백천만]*)\\s?(?:배|개월|시간|주일|년)",
+            "(?<![가-힣])(?:두|세|석|네|넉|다섯|여섯|일곱|여덟|아홉|열|스무|서른|마흔|쉰)\\s?(?:배|달|시간|주|해)",
+            "(?i:\\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|hundred|half)\\s+"
+                    + "(?:percent|times|hours?|months?|weeks?|years?|days?)\\b)",
+            "(?i:\\bper\\s?cent\\b)", "(?i:phần\\s?trăm|gấp\\s?rưỡi|gấp\\s?đôi|mươi)"));
     // 단위 뒤에 바로 붙어도 되는 글자 (조사 · 문장부호). 이 앞의 겹친 단위만 지운다 ("월급" 의 "월" 은 안 지움)
     private static final String AFTER_UNIT = "(?=$|[\\s.,!?)·:;]|[이을은에의으로과와까부입분치씩도만])";
     // 한국어 답에 섞인 한자(중국어 글자). 작은 모델이 가끔 섞는다. 화면 글은 한자를 쓰지 않으니 나오면 다시 시킨다
@@ -42,7 +54,7 @@ public class ExplanationService {
     private static final String SYSTEM = """
             너는 임금 계산 결과를 근로자에게 쉬운 말로 설명한다.
             - 항목마다 한 문장, 언어는 %s, 쉬운 존댓말
-            - 숫자(0-9)를 절대 쓰지 않는다. 금액 · 달은 주어진 자리표시자를 글자 그대로 쓴다
+            - 숫자(0-9)를 절대 쓰지 않고, 수 · 비율 · 배수 · 기간을 글자로 풀어 쓰지도 않는다(백분의 오십, 두 배, 석 달 등). 금액 · 달은 주어진 자리표시자를 글자 그대로 쓴다
             - 자리표시자에는 단위(원, 년 · 월, KRW, tháng)가 이미 들어 있으니 앞뒤에 단위를 또 쓰지 않는다
             - status 가 NO_DATA 면 정보가 없어 계산하지 않았으니 해당되면 입력해 달라고, INCLUDED_IN_WAGE 면 월급에 이미 들어 있다고 쓴다
             - estimated 가 true 면 추정한 금액이라 실제와 다를 수 있다고 밝힌다
@@ -119,26 +131,28 @@ public class ExplanationService {
         String system = SYSTEM.formatted(LANG_NAMES.get(lang));
         String text = mapper.writeValueAsString(prompt);
 
-        ExplanationTools tools = new ExplanationTools(library, basisIds);
-        try {
-            return explainWith(system, text, tools, slots, values, sources, lang);
-        } finally {
-            if (!tools.calls().isEmpty()) {
-                LoggerFactory.getLogger(ExplanationService.class).info("해설 도구 호출 {}회: {}", tools.calls().size(), tools.calls());
-            }
-        }
-    }
-
-    private Explanation explainWith(String system, String text, ExplanationTools tools, Map<String, JsonNode> slots, Map<String, String> values,
-            Map<String, List<Explanation.Source>> sources, String lang) {
         for (int i = 0; i < MAX_TRIES; i++) {
+            // 도구는 첫 시도에만, 새로 만든 것으로 준다. 재시도는 글을 고치는 일이라 조문을 다시 읽을 필요가 없고 비용 · 시간만 는다
+            ExplanationTools tools = i == 0 ? new ExplanationTools(library, basisIds) : null;
             String answer;
             try {
-                answer = llm.ask(system, i == 0 ? text : text + "\n직전 답에 자리표시자 밖 숫자가 있었다. 숫자를 쓰지 마라.", null, List.of(tools));
+                answer = llm.ask(system, i == 0 ? text : text + "\n직전 답이 규칙을 어겼다(자리표시자 밖 숫자 · 수를 나타내는 말 · 빠진 항목). 다시 써라.", null,
+                        tools == null ? List.of() : List.of(tools));
+            } catch (ToolLoopLimitException e) {
+                LoggerFactory.getLogger(ExplanationService.class).warn("해설 도구 반복 한도 (시도 {}) → 도구 없이 다시", i + 1);
+                continue;
             } catch (LlmException e) {
-                LoggerFactory.getLogger(ExplanationService.class).warn("해설 LLM 실패: {} (원인 {})", e.getMessage(),
-                        e.getCause() == null ? "-" : e.getCause().getClass().getSimpleName() + ": " + e.getCause().getMessage());
-                throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "AI_UNAVAILABLE", null, "지금은 해설을 만들 수 없어요. 계산 결과는 그대로 볼 수 있어요.");
+                // 공급사 응답 본문이 섞일 수 있는 원인 메시지는 남기지 않는다 (종류와 HTTP 상태만)
+                LoggerFactory.getLogger(ExplanationService.class).warn("해설 LLM 실패 (시도 {}): {} 원인 {}", i + 1, e.getMessage(),
+                        e.getCause() == null ? "-" : e.getCause().getClass().getSimpleName());
+                if (i == 0) {
+                    throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "AI_UNAVAILABLE", null, "지금은 해설을 만들 수 없어요. 계산 결과는 그대로 볼 수 있어요.");
+                }
+                return fixed(slots, values, sources, lang); // 재시도 중 실패: 계산 결과만으로 만드는 고정 문장
+            } finally {
+                if (tools != null && !tools.calls().isEmpty()) {
+                    LoggerFactory.getLogger(ExplanationService.class).info("해설 도구 호출 {}회: {}", tools.calls().size(), tools.calls());
+                }
             }
             Explanation filled = fill(Words.json(mapper, answer), slots, values, sources, lang);
             if (filled != null) {
@@ -191,17 +205,21 @@ public class ExplanationService {
         int last = 0;
         while (m.find()) {
             String outside = text.substring(last, m.start());
-            if (DIGIT.matcher(outside).find() || !values.containsKey(m.group())) {
+            if (hasNumber(outside) || !values.containsKey(m.group())) {
                 return null;
             }
             out.append(outside).append(values.get(m.group()));
             last = m.end();
         }
         String rest = text.substring(last);
-        if (DIGIT.matcher(rest).find() || rest.contains("{{")) {
+        if (hasNumber(rest) || rest.contains("{{")) {
             return null;
         }
         return out.append(rest).toString();
+    }
+
+    static boolean hasNumber(String text) {
+        return DIGIT.matcher(text).find() || NUMBER_WORD.matcher(text).find();
     }
 
     // 자리표시자 값에 이미 있는 단위를 LLM 이 앞뒤에 또 쓴 것을 지운다

@@ -118,9 +118,15 @@ class LawRetrievalEvalTest {
         }
     }
 
+    // 적중률의 95% Wilson 구간 [아래, 위]. 30문항이면 한 문항이 0.033 이라 구간이 넓다
+    static List<Double> wilson(int hit, int n) {
+        double z = 1.96, p = hit / (double) n, d = 1 + z * z / n, c = p + z * z / (2 * n), w = z * Math.sqrt(p * (1 - p) / n + z * z / (4.0 * n * n));
+        return List.of(Math.round((c - w) / d * 1000) / 1000.0, Math.round((c + w) / d * 1000) / 1000.0);
+    }
+
     // 한 질문 묶음의 세 방식 적중률과 질문별 기록
     static Map<String, Object> run(List<Question> qs) {
-        int sem = 0, hash = 0, tab = 0;
+        int sem = 0, hash = 0, tab = 0, semNoGloss = 0, hashNoGloss = 0;
         List<Map<String, Object>> rows = new ArrayList<>();
         for (Question q : qs) {
             LawSearch.Result s = semantic.search(q.q(), K), h = hashing.search(q.q(), K);
@@ -128,6 +134,8 @@ class LawRetrievalEvalTest {
             List<String> t = table(q.q());
             boolean sh = s.ids().stream().anyMatch(q.gold()::contains), hh = h.ids().stream().anyMatch(q.gold()::contains),
                     th = t.stream().anyMatch(q.gold()::contains);
+            semNoGloss += semantic.search(q.q(), K, false).ids().stream().anyMatch(q.gold()::contains) ? 1 : 0;
+            hashNoGloss += hashing.search(q.q(), K, false).ids().stream().anyMatch(q.gold()::contains) ? 1 : 0;
             sem += sh ? 1 : 0;
             hash += hh ? 1 : 0;
             tab += th ? 1 : 0;
@@ -139,6 +147,10 @@ class LawRetrievalEvalTest {
         r.put("hybrid", sem / (double) qs.size());
         r.put("hashing", hash / (double) qs.size());
         r.put("table", tab / (double) qs.size());
+        // 쉬운 말 사전 없이 (사전 낱말과 질문이 겹쳐 생긴 몫을 따로 보기 위해). 합격 판정에는 쓰지 않는다
+        r.put("hybridNoGlossary", semNoGloss / (double) qs.size());
+        r.put("hashingNoGlossary", hashNoGloss / (double) qs.size());
+        r.put("hybridWilson95", wilson(sem, qs.size()));
         r.put("rows", rows);
         return r;
     }
@@ -178,8 +190,8 @@ class LawRetrievalEvalTest {
         Path out = Path.of("build", "reports", "law-eval.json");
         Files.createDirectories(out.getParent());
         Files.writeString(out, JSON.writerWithDefaultPrettyPrinter().writeValueAsString(report), StandardCharsets.UTF_8);
-        results.forEach((set, r) -> System.out.printf("LAW-EVAL %s hybrid=%.3f hashing=%.3f table=%.3f%n", set, r.get("hybrid"),
-                r.get("hashing"), r.get("table")));
+        results.forEach((set, r) -> System.out.printf("LAW-EVAL %s hybrid=%.3f %s hashing=%.3f table=%.3f | noGlossary hybrid=%.3f hashing=%.3f%n", set,
+                r.get("hybrid"), r.get("hybridWilson95"), r.get("hashing"), r.get("table"), r.get("hybridNoGlossary"), r.get("hashingNoGlossary")));
         System.out.printf("LAW-EVAL items hybrid=%.3f hashing=%.3f%n", itemSem / n, itemHash / n);
 
         // 합격선을 넘었는지는 숨기지 않고 코드의 표시(HYBRID_MEETS_BAR)와 맞춘다. 못 넘으면 검색은 AI 근거로 쓰이지 않는다
