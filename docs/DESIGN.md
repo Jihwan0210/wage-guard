@@ -4,7 +4,7 @@
 > 값의 원본은 `wt-v2/src/main/resources/static/css/app.css` 맨 위 `:root`. 이 문서와 값이 다르면 css 가 맞다. 토큰 표는 `_문서/디자인_시스템.md`(1~3단계 기준, 움직임 · 배치 절은 이 문서가 새것).
 
 ## 0. 로고 · 이름 (2026-11-27 바꿈)
-- 서비스 이름: **월급지킴이** (영어, 베트남어 화면은 `Wage Guard`). 저장소, 패키지, 클래스 이름은 `wageback` 그대로.
+- 서비스 이름: **월급지킴이** (영어, 베트남어 화면은 `Wage Guard`). 저장소 이름은 `wage-guard`, 패키지 · 클래스 이름은 `wageback` 그대로.
 - 로고: 「월급지킴이」 글자(Pretendard ExtraBold 외곽선)에서 「이」의 ㅇ 을 원화 동전으로 바꾼 글자 로고. 글자는 `currentColor` 라 흰 바탕에서는 남색, 진한 바탕에서는 흰색이고, 동전은 노랑(`#FFC21A`)에 남색 ₩ 로 고정.
 - 파일: 머리줄 로고와 작은 동전 표시는 `static/js/logo.js` 의 `window.LOGO`, 파비콘은 `favicon.svg`, 앱 아이콘과 공유 미리보기는 `static/icons/`.
 - 머리줄: 한국어는 글자 로고(높이 26px), 다른 언어는 동전 표시 + `Wage Guard`. 휴대폰 안쪽 화면은 동전 표시만.
