@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" font-family="Pretendard, 'Noto Sans KR', 'Malgun Gothic', sans-serif" font-size="14">
+  <rect width="960" height="560" fill="#ffffff"/>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#1f2a44"/></marker>
+  </defs>
+  <g stroke="#1f2a44" stroke-width="1.5" fill="none" marker-end="url(#a)">
+    <path d="M150 90 V130"/>
+    <path d="M150 210 V250"/>
+    <path d="M260 170 H330"/>
+    <path d="M260 290 H330"/>
+    <path d="M150 330 V370"/>
+    <path d="M560 290 H620"/>
+    <path d="M780 330 V372"/>
+    <path d="M780 120 V250" stroke-dasharray="5 4"/>
+  </g>
+  <!-- 화면 -->
+  <rect x="40" y="40" width="220" height="50" rx="8" fill="#FFC21A"/>
+  <text x="150" y="70" text-anchor="middle" font-weight="700" fill="#1f2a44">화면 (근거 조문 한두 줄)</text>
+  <!-- 계산 -->
+  <rect x="40" y="130" width="220" height="80" rx="8" fill="#f3f4f6" stroke="#1f2a44"/>
+  <text x="150" y="160" text-anchor="middle" font-weight="700" fill="#1f2a44">계산 엔진 RuleEngine</text>
+  <text x="150" y="182" text-anchor="middle" fill="#4b5563">금액은 여기서만 정함</text>
+  <text x="150" y="200" text-anchor="middle" fill="#4b5563">항목 → 조문 고정표</text>
+  <!-- 해설 -->
+  <rect x="40" y="250" width="220" height="80" rx="8" fill="#f3f4f6" stroke="#1f2a44"/>
+  <text x="150" y="280" text-anchor="middle" font-weight="700" fill="#1f2a44">해설 ExplanationService</text>
+  <text x="150" y="302" text-anchor="middle" fill="#4b5563">금액은 자리표시자로만</text>
+  <text x="150" y="320" text-anchor="middle" fill="#4b5563">원문 밖 숫자 있으면 버림</text>
+  <!-- 법령 -->
+  <rect x="330" y="130" width="230" height="80" rx="8" fill="#eef2ff" stroke="#1f2a44"/>
+  <text x="445" y="160" text-anchor="middle" font-weight="700" fill="#1f2a44">법령 원문 LawLibrary</text>
+  <text x="445" y="182" text-anchor="middle" fill="#4b5563">4개 법령 677조각</text>
+  <text x="445" y="200" text-anchor="middle" fill="#4b5563">국가법령정보센터 원문</text>
+  <rect x="330" y="250" width="230" height="80" rx="8" fill="#eef2ff" stroke="#1f2a44"/>
+  <text x="445" y="280" text-anchor="middle" font-weight="700" fill="#1f2a44">읽기 전용 도구 (tool calling)</text>
+  <text x="445" y="302" text-anchor="middle" fill="#4b5563">searchLaw · getArticle</text>
+  <text x="445" y="320" text-anchor="middle" fill="#4b5563">요청당 4번, 금액에 못 닿음</text>
+  <!-- LLM -->
+  <rect x="40" y="370" width="520" height="150" rx="8" fill="#f9fafb" stroke="#1f2a44"/>
+  <text x="300" y="398" text-anchor="middle" font-weight="700" fill="#1f2a44">Spring AI ChatClient → 대체 순서 FallbackChatModel</text>
+  <g fill="#ffffff" stroke="#9ca3af">
+    <rect x="60" y="415" width="110" height="40" rx="6"/><rect x="185" y="415" width="110" height="40" rx="6"/>
+    <rect x="310" y="415" width="110" height="40" rx="6"/><rect x="435" y="415" width="110" height="40" rx="6"/>
+  </g>
+  <text x="115" y="440" text-anchor="middle" fill="#1f2a44">Claude</text>
+  <text x="240" y="440" text-anchor="middle" fill="#1f2a44">Gemini (키 여럿)</text>
+  <text x="365" y="440" text-anchor="middle" fill="#1f2a44">Groq</text>
+  <text x="490" y="440" text-anchor="middle" fill="#1f2a44">Ollama (선택)</text>
+  <text x="300" y="485" text-anchor="middle" fill="#4b5563">키가 없거나 모두 실패하면 고정 문장 · 「직접 입력」, 서버는 그대로 켜짐</text>
+  <text x="300" y="507" text-anchor="middle" fill="#4b5563">서류 읽기: BeanOutputConverter 로 구조화된 출력</text>
+  <!-- RAG 평가 -->
+  <rect x="620" y="250" width="320" height="80" rx="8" fill="#ecfdf5" stroke="#1f2a44"/>
+  <text x="780" y="280" text-anchor="middle" font-weight="700" fill="#1f2a44">조문 검색 LawSearch (RAG)</text>
+  <text x="780" y="302" text-anchor="middle" fill="#4b5563">SimpleVectorStore · 해시 / embeddinggemma</text>
+  <text x="780" y="320" text-anchor="middle" fill="#4b5563">합격선 못 넘으면 AI 근거로 안 씀</text>
+  <rect x="620" y="372" width="320" height="80" rx="8" fill="#ecfdf5" stroke="#1f2a44"/>
+  <text x="780" y="402" text-anchor="middle" font-weight="700" fill="#1f2a44">검색 평가 시험</text>
+  <text x="780" y="424" text-anchor="middle" fill="#4b5563">질문 30 + holdout 30, 항목 11</text>
+  <text x="780" y="442" text-anchor="middle" fill="#4b5563">고정표 기준값과 함께 잼</text>
+  <!-- MCP -->
+  <rect x="620" y="40" width="320" height="80" rx="8" fill="#fff7ed" stroke="#1f2a44"/>
+  <text x="780" y="70" text-anchor="middle" font-weight="700" fill="#1f2a44">MCP 서버 /mcp (기본 꺼짐)</text>
+  <text x="780" y="92" text-anchor="middle" fill="#4b5563">calculateUnpaidWages · searchLaw · getArticle</text>
+  <text x="780" y="110" text-anchor="middle" fill="#4b5563">이 PC(127.0.0.1)에서 온 요청만</text>
+  <path d="M620 80 H300 Q270 80 262 150" stroke="#1f2a44" stroke-width="1.5" fill="none" stroke-dasharray="5 4" marker-end="url(#a)"/>
+</svg>
